@@ -1,0 +1,118 @@
+<script>
+    // --- 核心常量 ---
+    const displayOrder = [4, 9, 2, 3, 5, 7, 8, 1, 6];
+    const flyingPath = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const palaceInfo = {
+        1: { name: "正北", env: "洗手间、冰箱、鱼缸、低洼地" },
+        2: { name: "西南", env: "储藏室、角落、柜子底层、布堆下" },
+        3: { name: "正东", env: "书柜、木家具旁、花草处、储物间" },
+        4: { name: "东南", env: "窗台、悬挂处、通风口、木容器" },
+        5: { name: "中宫", env: "房屋中心、夹缝、箱子中间" },
+        6: { name: "西北", env: "高处、神位、金属柜、干燥处" },
+        7: { name: "正西", env: "镜子旁、金属器皿、出入口" },
+        8: { name: "东北", env: "门口、楼梯口、堆积的纸张书本下" },
+        9: { name: "正南", env: "电器、灯具旁、发热处、亮光处" }
+    };
+    const stemTips = { "丙":"红色物品旁", "戊":"土木中或钱袋", "乙":"衣物下", "丁":"电子设备旁", "癸":"隐蔽阴湿处" };
+
+    // --- 传感器逻辑 ---
+    function initSystem() {
+        // 兼容 iOS 13+ 的权限请求
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            DeviceOrientationEvent.requestPermission().then(state => {
+                if (state === 'granted') {
+                    window.addEventListener('deviceorientation', handleRotate, true);
+                    startQiMen();
+                } else {
+                    alert('需要允许传感器权限才能使用罗盘功能哦！');
+                }
+            }).catch(console.error);
+        } else {
+            // Android 或老旧 iOS 
+            window.addEventListener('deviceorientation', handleRotate, true);
+            // 尝试监听绝对方向 (安卓通常需要这个才能获取真实地理北极)
+            window.addEventListener('deviceorientationabsolute', handleRotate, true);
+            startQiMen();
+        }
+    }
+
+    function handleRotate(event) {
+        let head;
+        // iOS 专属罗盘属性
+        if (event.webkitCompassHeading !== undefined) {
+            head = event.webkitCompassHeading;
+        } 
+        // Android 及通用属性
+        else if (event.alpha !== null) {
+            head = 360 - event.alpha;
+        }
+
+        // 修复：不能用 !head，否则0度(正北)会失效
+        if (typeof head !== 'number' || isNaN(head)) return;
+
+        // 旋转网格本身，并反向旋转内部的格子让文字保持正向
+        document.getElementById('grid').style.transform = `rotate(${-head}deg)`;
+        document.querySelectorAll('.cell').forEach(c => c.style.transform = `rotate(${head}deg)`);
+        document.getElementById('heading').innerText = `当前朝向：${Math.round(head)}° (正北为0°)`;
+    }
+
+    // --- 核心起局引擎 ---
+    function startQiMen() {
+        const grid = document.getElementById('grid'); 
+        grid.innerHTML = '';
+        const taskKey = document.getElementById('taskType').value;
+        const now = new Date();
+        const offset = Math.floor((now.getHours() + 1) % 24 / 2); // 简单的时辰排局逻辑
+        let targetNum = -1;
+
+        displayOrder.forEach(num => {
+            const idx = (flyingPath.indexOf(num) + offset) % 9;
+            const god = ["值符","腾蛇","太阴","六合","勾陈","朱雀","九地","九天","直符"][idx];
+            const star = ["天蓬","天芮","天冲","天辅","天禽","天心","天柱","天任","天英"][idx];
+            const door = ["休门","死门","伤门","杜门","中门","开门","惊门","生门","景门"][idx];
+            const stem = ["戊","己","庚","辛","壬","癸","丁","丙","乙"][idx];
+
+            const cell = document.createElement('div');
+            cell.className = 'cell'; 
+            cell.id = `palace-${num}`;
+            
+            // 修复：增加了对 money (财运) 的判断逻辑
+            const isT = (taskKey==='item' && door==='生门') || 
+                        (taskKey==='work' && door==='开门') || 
+                        (taskKey==='money' && door==='生门') || // 新增财运判断
+                        (taskKey==='love' && god==='六合');
+                        
+            if(isT) { 
+                cell.classList.add('target-palace'); 
+                targetNum = num; 
+            }
+
+            cell.innerHTML = `<div class="god">${god}</div><div class="star">${star}</div><div class="door">${door}</div><div class="tian">${stem}</div>`;
+            
+            cell.onclick = () => {
+                const info = palaceInfo[num];
+                document.getElementById('analysis').innerHTML = `
+                    <b>第 ${num} 宫诊断 [${info.name}]：</b><br>
+                    ◆ ${num === targetNum ? '<span style="color:var(--red)">目标锁定在此时空中！</span>' : '参考方位。'}<br>
+                    ◆ <b>环境：</b>可能在${info.env}。<br>
+                    ◆ <b>细节：</b>[${stem}] ${stemTips[stem] || '状态平稳。'}<br>
+                    ◆ <b>建议：</b>水平转动手机，红框对准正前方即是寻找方向。
+                `;
+            };
+            grid.appendChild(cell);
+        });
+
+        // 修复：处理未找到目标宫位的情况
+        const targetName = palaceNames(targetNum);
+        if (targetNum !== -1) {
+            document.getElementById('analysis').innerHTML = `<b>【起局成功】</b> 目标锁定在 <b style="color:var(--gold)">${targetName}</b>。<br>拿着手机水平旋转，对准红框方向寻找即可。`;
+        } else {
+            document.getElementById('analysis').innerHTML = `<b>【起局成功】</b> 此时空未显现明显目标方位（可能在中宫或伏吟），请尝试查看其他宫位。`;
+        }
+    }
+
+    // 修复：正确读取宫位名称，防止报错
+    function palaceNames(n) { 
+        return (n !== -1 && palaceInfo[n]) ? palaceInfo[n].name : "未知"; 
+    }
+</script>
